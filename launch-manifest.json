@@ -52,10 +52,18 @@
       ]
     },
     {
-      "text": "当前版本 0.5.22 (31)，Apple Silicon、本地签名、最低 macOS 14、未公证",
+      "text": "当前版本 0.5.32 (60)，Apple Silicon、本地签名、最低 macOS 14、未公证",
       "evidence": [
         "scripts/build-release.sh",
         "scripts/build-dev-app.sh"
+      ]
+    },
+    {
+      "text": "折叠的图片和闪念以新挂上的一项为封面，展开默认按挂上顺序从新到旧显示，组内支持拖动排序",
+      "evidence": [
+        "Sources/Tendedero/RopeGrouping.swift",
+        "Sources/Tendedero/Line.swift",
+        "Tests/LineIntegrationTests/RopeGroupingTests.swift"
       ]
     },
     {

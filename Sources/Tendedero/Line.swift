@@ -105,8 +105,7 @@ final class Line: ObservableObject {
 
     /// How many cards fit across the screen. Scroll to reach the rest.
     var visibleCount = 8
-    /// How far the line is scrolled towards older photos, in points; 0 shows
-    /// the newest.
+    /// Offset in points from the rightmost end of the displayed slots.
     @Published var scroll: CGFloat = 0
 
 
@@ -152,7 +151,7 @@ final class Line: ObservableObject {
         items.append(Pegged(url: URL(string: "linenotes-note://\(id.uuidString)")!,
                             thumb: thumbnail, noteID: id, id: id))
         items[items.count - 1].noteTitle = title
-        scroll = 0
+        scrollToLeadingSlot(of: id)
         save()
         if !quietly { play("Tink", volume: 0.35) }
         return id
@@ -202,11 +201,16 @@ final class Line: ObservableObject {
     func toggleRopeGroup(_ kind: RopeGroupKind) {
         guard screenshotClear == nil, ropePresentation.groups.contains(where: { $0.kind == kind }) else { return }
         expandedRopeGroup = expandedRopeGroup == kind ? nil : kind
+        scrollToLeadingSlot(of: kind.id)
+    }
+
+    /// A new card can land at the start of an expanded group, in a collapsed
+    /// stack, or at the right end of the ungrouped line.
+    private func scrollToLeadingSlot(of id: UUID) {
+        guard screenshotClear == nil else { return }
         let presentation = ropePresentation
-        if let index = presentation.index(for: kind.id) {
-            // Keep the group's control and its first cards in view as it opens to the right.
-            scroll = CGFloat(max(0, presentation.slotIDs.count - visibleCount - index)) * Layout.spacing
-        }
+        guard let index = presentation.index(for: id) else { return }
+        scroll = CGFloat(max(0, presentation.slotIDs.count - visibleCount - index)) * Layout.spacing
     }
 
     func acceptsPointer(at point: CGPoint) -> Bool {
@@ -250,10 +254,33 @@ final class Line: ObservableObject {
 
     private func move(_ id: UUID, relativeTo destination: UUID, after: Bool) {
         guard screenshotClear == nil, id != destination, let from = items.firstIndex(where: { $0.id == id }),
-              items.contains(where: { $0.id == destination }) else { return }
+              let to = items.firstIndex(where: { $0.id == destination }),
+              !items[from].falling, !items[to].falling else { return }
+        // Reorder only the group's original positions. Moving its oldest card
+        // must not also move the whole stack past an interleaved note or video.
+        if let kind = expandedRopeGroup, items[from].ropeGroupKind == kind, items[to].ropeGroupKind == kind {
+            let positions = items.indices.reversed().filter { !items[$0].falling && items[$0].ropeGroupKind == kind }
+            var members = positions.map { items[$0] }
+            members.removeAll { $0.id == id }
+            guard let target = members.firstIndex(where: { $0.id == destination }) else { return }
+            members.insert(items[from], at: target + (after ? 1 : 0))
+            var reordered = items
+            for (index, member) in zip(positions, members) { reordered[index] = member }
+            items = reordered
+            save()
+            return
+        }
         var reordered = items
         let item = reordered.remove(at: from)
-        let target = reordered.firstIndex(where: { $0.id == destination })!
+        // A standalone card can sit on either side of a stack, never inside
+        // it. The stack's slot is anchored by its first stored member.
+        let target: Int
+        if let kind = expandedRopeGroup, items[to].ropeGroupKind == kind {
+            guard let anchor = reordered.firstIndex(where: { !$0.falling && $0.ropeGroupKind == kind }) else { return }
+            target = anchor
+        } else {
+            target = to - (from < to ? 1 : 0)
+        }
         reordered.insert(item, at: target + (after ? 1 : 0))
         items = reordered
         save()
@@ -287,7 +314,7 @@ final class Line: ObservableObject {
         var item = Pegged(url: url, thumb: thumb)
         item.flying = flying
         items.append(item)
-        scroll = 0
+        scrollToLeadingSlot(of: item.id)
         save()
         if !quietly { play("Tink", volume: 0.35) }
         return item.id
@@ -416,9 +443,9 @@ final class Line: ObservableObject {
         screenshotClearUndoCount = 0
     }
 
-    /// The photos hung before (left) or after (right) this one.
+    /// Other cards on the requested side in visual order.
     func neighbours(of id: UUID, toTheLeft: Bool) -> [Pegged] {
-        let live = items.filter { !$0.falling }
+        let live = ropePresentation.orderedItems(from: items)
         guard let i = live.firstIndex(where: { $0.id == id }) else { return [] }
         return toTheLeft ? Array(live[..<i]) : Array(live[(i + 1)...])
     }
@@ -565,7 +592,7 @@ final class Line: ObservableObject {
     /// Quick Look on this photo, with the rest of the line a key press away.
     func quickLook(_ id: UUID) {
         if let noteID = items.first(where: { $0.id == id })?.noteID { onOpenNote?(noteID); return }
-        let live = items.filter { $0.noteID == nil && !$0.falling }
+        let live = ropePresentation.orderedItems(from: items).filter { $0.noteID == nil }
         guard let index = live.firstIndex(where: { $0.id == id }) else { return }
         QuickLook.shared.show(live.map(\.url), at: index)
     }

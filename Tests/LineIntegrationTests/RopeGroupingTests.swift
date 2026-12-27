@@ -19,7 +19,7 @@ final class RopeGroupingTests: XCTestCase {
         for _ in 8..<27 { try fixture.hangImage() }
         let expected = (0..<27).map { fixture.directory.appendingPathComponent("sample-\($0).png") }
         XCTAssertEqual(firstEight, Array(expected.prefix(8)))
-        XCTAssertEqual(line.ropePresentation.groups.first?.members.map(\.url), expected)
+        XCTAssertEqual(line.ropePresentation.groups.first?.members.map(\.url), Array(expected.reversed()))
         XCTAssertEqual(line.expandedRopeGroup, .images)
 
         line.visibleCount = 3
@@ -34,7 +34,45 @@ final class RopeGroupingTests: XCTestCase {
         await reopened.restorePhotos()
         reopened.restoreOrdering()
         XCTAssertEqual(reopened.items.map(\.url), expected)
-        XCTAssertEqual(reopened.ropePresentation.groups.first?.members.count, 27)
+        XCTAssertEqual(reopened.ropePresentation.groups.first?.members.map(\.url), Array(expected.reversed()))
+        XCTAssertEqual(reopened.ropePresentation.groups.first?.cover.url, expected.last)
+    }
+
+    @MainActor func testNewestImageIsTheCoverAndVisibleOnOpenAndArrival() throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let line = fixture.line
+        line.visibleCount = 7
+        for _ in 0..<7 { fixture.hangNote() }
+        for _ in 0..<39 { try fixture.hangImage() }
+        let images = line.items.suffix(39).map(\.id)
+        let newest = try XCTUnwrap(images.last)
+        let oldest = try XCTUnwrap(images.first)
+        let group = try XCTUnwrap(line.ropePresentation.groups.first { $0.kind == .images })
+        XCTAssertEqual(group.cover.id, newest)
+        XCTAssertEqual(group.members.count, 39)
+        XCTAssertEqual(line.ropePresentation.slotIDs, [RopeGroupKind.notes.id, group.id])
+
+        line.toggleRopeGroup(.images)
+        XCTAssertEqual(line.ropePresentation.slotIDs, [RopeGroupKind.notes.id] + images.reversed())
+        let start = line.hangingX(for: newest, width: 1920)
+        let leftmost = (1920 - Layout.controlsWidth - CGFloat(line.visibleCount - 1) * Layout.spacing) / 2
+        XCTAssertEqual(start, leftmost, accuracy: 0.5)
+        line.scroll(by: -100_000)
+        XCTAssertGreaterThan(line.hangingX(for: oldest, width: 1920), 0)
+        XCTAssertLessThan(line.hangingX(for: oldest, width: 1920), 1920 - Layout.controlsWidth)
+
+        try fixture.hangImage()
+        let arrival = try XCTUnwrap(line.items.last?.id)
+        XCTAssertEqual(line.expandedRopeGroup, .images)
+        XCTAssertEqual(line.ropePresentation.slotIDs[1], arrival)
+        XCTAssertEqual(line.hangingX(for: arrival, width: 1920), start)
+        line.toggleRopeGroup(.images)
+        XCTAssertEqual(line.ropePresentation.groups.first { $0.kind == .images }?.cover.id, arrival)
+        line.drop(arrival, quietly: true, animated: false)
+        XCTAssertEqual(line.ropePresentation.groups.first { $0.kind == .images }?.cover.id, newest)
+        line.toggleRopeGroup(.images)
+        XCTAssertEqual(line.hangingX(for: newest, width: 1920), start)
     }
 
     @MainActor func testIndependentRulesFoldOnlyAboveThresholdAndPreserveMixedOrder() throws {
@@ -49,7 +87,7 @@ final class RopeGroupingTests: XCTestCase {
         XCTAssertEqual(line.ropePresentation.groups.map(\.kind), [.images])
         fixture.hangNote()
         XCTAssertEqual(line.ropePresentation.slotIDs, [RopeGroupKind.images.id, RopeGroupKind.notes.id])
-        XCTAssertEqual(line.ropePresentation.groups.map { $0.cover.id }, Array(original.prefix(2)))
+        XCTAssertEqual(line.ropePresentation.groups.map { $0.cover.id }, line.items.suffix(2).map(\.id))
 
         line.setFolding(.init(enabled: false, threshold: 4), for: .images)
         XCTAssertEqual(line.ropePresentation.groups.map(\.kind), [.notes])
@@ -80,12 +118,14 @@ final class RopeGroupingTests: XCTestCase {
 
         line.toggleRopeGroup(.images)
         XCTAssertEqual(line.expandedRopeGroup, .images)
-        XCTAssertEqual(line.ropePresentation.slotIDs, imageIDs + [RopeGroupKind.notes.id])
-        XCTAssertEqual(line.ropePresentation.index(for: RopeGroupKind.images.id), line.ropePresentation.index(for: first))
-        XCTAssertLessThan(line.hangingX(for: first, width: 1200), line.hangingX(for: last, width: 1200))
-        line.move(last, before: first)
-        XCTAssertEqual(line.ropePresentation.groups.first?.cover.id, last)
-        XCTAssertEqual(line.ropePresentation.slotIDs.first, last)
+        XCTAssertEqual(line.ropePresentation.slotIDs, imageIDs.reversed() + [RopeGroupKind.notes.id])
+        XCTAssertEqual(line.ropePresentation.index(for: RopeGroupKind.images.id), line.ropePresentation.index(for: last))
+        XCTAssertLessThan(line.hangingX(for: last, width: 1200), line.hangingX(for: first, width: 1200))
+        line.move(first, before: last)
+        XCTAssertEqual(line.ropePresentation.groups.first?.cover.id, first)
+        XCTAssertEqual(line.ropePresentation.slotIDs.first, first)
+        line.move(first, after: last)
+        XCTAssertEqual(line.ropePresentation.slotIDs.prefix(2), [last, first])
         line.scroll(by: -10_000)
         XCTAssertEqual(line.scroll, 0)
 
@@ -94,6 +134,12 @@ final class RopeGroupingTests: XCTestCase {
         XCTAssertEqual(line.expandedRopeGroup, .images)
         line.toggleRopeGroup(.notes)
         XCTAssertEqual(line.expandedRopeGroup, .notes)
+        let noteIDs = line.items.compactMap(\.noteID)
+        XCTAssertEqual(line.ropePresentation.slotIDs, [RopeGroupKind.images.id] + noteIDs.reversed())
+        fixture.hangNote()
+        XCTAssertEqual(line.ropePresentation.slotIDs[1], line.items.last?.noteID)
+        XCTAssertGreaterThan(line.hangingX(for: try XCTUnwrap(line.items.last?.id), width: 1200), 0)
+        line.drop(try XCTUnwrap(line.items.last?.id), quietly: true, animated: false)
         line.revealed = false
         line.revealed = true
         XCTAssertNil(line.expandedRopeGroup)
@@ -103,6 +149,42 @@ final class RopeGroupingTests: XCTestCase {
         line.drop(note.id, quietly: true, animated: false)
         XCTAssertNil(line.expandedRopeGroup)
         XCTAssertFalse(line.ropePresentation.groups.contains { $0.kind == .notes })
+    }
+
+    @MainActor func testStandaloneCardDropsOnTheRequestedSideOfAnExpandedStack() throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let line = fixture.line
+        for _ in 0..<5 { try fixture.hangImage() }
+        let images = line.items.reversed().map(\.id)
+        fixture.hangNote()
+        let note = try XCTUnwrap(line.items.last?.noteID)
+        line.toggleRopeGroup(.images)
+        line.move(note, before: images[0])
+        XCTAssertEqual(line.ropePresentation.slotIDs, [note] + images)
+        line.move(note, after: images[4])
+        XCTAssertEqual(line.ropePresentation.slotIDs, images + [note])
+        line.toggleRopeGroup(.images)
+        XCTAssertEqual(line.ropePresentation.slotIDs, [RopeGroupKind.images.id, note])
+    }
+
+    @MainActor func testSideActionsRespectExpandedOrderAndDoNotSplitTheOtherStack() throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let line = fixture.line
+        for _ in 0..<5 { try fixture.hangImage(); fixture.hangNote() }
+        let images = line.items.filter { $0.ropeGroupKind == .images }.map(\.id)
+        let notes = line.items.compactMap(\.noteID)
+        line.toggleRopeGroup(.images)
+        XCTAssertEqual(line.neighbours(of: images[2], toTheLeft: true).map(\.id), [images[4], images[3]])
+        XCTAssertEqual(line.neighbours(of: images[2], toTheLeft: false).map(\.id), [images[1], images[0]] + notes.reversed())
+        XCTAssertTrue(line.neighbours(of: images[4], toTheLeft: true).isEmpty)
+        let batch = try XCTUnwrap(line.beginScreenshotClear())
+        line.finishScreenshotClear(batch.id)
+        XCTAssertEqual(line.undoScreenshotClear(), images.count)
+        XCTAssertEqual(line.ropePresentation.groups.first?.cover.id, images.last)
+        line.toggleRopeGroup(.images)
+        XCTAssertEqual(line.ropePresentation.slotIDs, images.reversed() + [RopeGroupKind.notes.id])
     }
 
     @MainActor func testCollapsedImagesClearAsOneSlotAndUndoKeepsOriginalOrder() throws {
@@ -169,7 +251,9 @@ final class RopeGroupingTests: XCTestCase {
     }
 
     @MainActor private final class Fixture {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = (ProcessInfo.processInfo.environment["LINENOTES_TEST_OUTPUT_DIR"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory)
+            .appendingPathComponent(UUID().uuidString)
         let domain = "rope-folding-tests." + UUID().uuidString
         let defaults: UserDefaults
         let line: Line
