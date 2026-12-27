@@ -38,12 +38,11 @@ enum Layout {
         return ropeTop + 4 * sag(width: width) * f * (1 - f)
     }
 
-    /// Center the visible cards. When the rope overflows, keep the spacing
-    /// and let scrolling bring older cards in from the left.
+    /// Center the visible cards and keep their spacing as the strip scrolls.
     static func x(index: Int, count: Int, width: CGFloat, visible: Int, scroll: CGFloat) -> CGFloat {
         if count > visible {
-            let newest = width / 2 + CGFloat(visible - 1) * spacing / 2
-            return newest - CGFloat(count - 1 - index) * spacing + scroll
+            let rightmost = width / 2 + CGFloat(visible - 1) * spacing / 2
+            return rightmost - CGFloat(count - 1 - index) * spacing + scroll
         }
         let gaps = CGFloat(max(count - 1, 0))
         let step = gaps > 0 ? min(spacing, max(0, width - 200) / gaps) : spacing
